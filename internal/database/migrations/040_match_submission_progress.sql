@@ -16,7 +16,8 @@ with progress as (
            min(s.finished_at) filter (where s.user_id = m.player2_id and s.verdict = 'accepted') as player2_solved_at
     from matches m
     join submissions s on s.match_id = m.id and s.user_id in (m.player1_id, m.player2_id)
-    where m.status in ('pending', 'running') and s.status in ('finished', 'failed')
+    where m.status in ('pending', 'running')
+      and s.status in ('finished', 'failed') and s.judge_submission_id is not null
     group by m.id
 )
 update matches m
@@ -35,4 +36,4 @@ where p.id = m.id;
 -- can still trigger finalization on replay.
 update submissions
 set match_progress_applied_at = coalesce(finished_at, updated_at)
-where match_id is not null and status in ('finished', 'failed');
+where match_id is not null and status in ('finished', 'failed') and judge_submission_id is not null;

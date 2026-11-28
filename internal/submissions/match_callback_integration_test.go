@@ -75,6 +75,13 @@ func TestPGJudgeCallbackAppliesMatchProgressOnce(t *testing.T) {
 				if err := savedVerdictOnly.HandleJudgeCallback(ctx, payload); err != nil {
 					t.Fatal(err)
 				}
+				if err := repo.Create(ctx, &Submission{
+					ID: uuid.NewString(), MatchID: &matchIDString, TaskID: taskID.String(),
+					UserID: player1.String(), Status: StatusFailed, Language: "go",
+					LanguageVersion: "1.24", SourceCode: "package main", CreatedAt: now, UpdatedAt: now,
+				}); err != nil {
+					t.Fatal(err)
+				}
 				if scenario == "legacy applied" {
 					_, err := db.Exec(ctx, "update matches set player1_attempts=1, player1_score=1 where id=$1", matchID)
 					if err != nil {
