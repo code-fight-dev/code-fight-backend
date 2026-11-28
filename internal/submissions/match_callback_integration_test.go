@@ -3,20 +3,29 @@ package submissions
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"code-fight-backend/internal/database"
 	"code-fight-backend/internal/judge"
 	"code-fight-backend/internal/matches"
 	"code-fight-backend/internal/testsupport"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestPGJudgeCallbackAppliesMatchProgressOnce(t *testing.T) {
-	for _, scenario := range []string{"sequential deliveries", "concurrent deliveries", "finalization retry"} {
+	for _, scenario := range []string{"sequential deliveries", "concurrent deliveries", "finalization retry", "legacy applied", "legacy unapplied"} {
 		t.Run(scenario, func(t *testing.T) {
-			db, ctx := testsupport.RequirePostgres(t)
+			legacy := strings.HasPrefix(scenario, "legacy ")
+			openDB := testsupport.RequirePostgres
+			if legacy {
+				openDB = openLegacyMatchDatabase
+			}
+			db, ctx := openDB(t)
 			repo := NewPGRepository(db)
 			matchRepo := matches.NewRepository(db)
 			player1 := createSubmissionTestUser(t, db, ctx)
@@ -55,11 +64,31 @@ func TestPGJudgeCallbackAppliesMatchProgressOnce(t *testing.T) {
 			payload := judge.CallbackPayload{
 				SubmissionID: id, JudgeSubmissionID: judgeID, JudgeStatus: JudgeStatusFinished,
 				Verdict: &verdict, StartedAt: &now, FinishedAt: &now, TotalTests: 1,
+				Score: 1,
 				Tests: []judge.CallbackTestResult{{TestCaseID: sampleID.String(), Status: verdict}},
 			}
 			interrupted := &interruptMatchFinalization{Repository: matchRepo}
 			matchService := matches.NewService(interrupted, nil, NewMatchReader(repo))
 			service := NewService(repo, nil, nil, nil, matchService, "", "", 0, nil)
+			if legacy {
+				savedVerdictOnly := NewService(repo, nil, nil, nil, nil, "", "", 0, nil)
+				if err := savedVerdictOnly.HandleJudgeCallback(ctx, payload); err != nil {
+					t.Fatal(err)
+				}
+				if scenario == "legacy applied" {
+					_, err := db.Exec(ctx, "update matches set player1_attempts=1, player1_score=1 where id=$1", matchID)
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := database.Migrate(ctx, db); err != nil {
+					t.Fatal(err)
+				}
+				reconciled, err := matchRepo.GetMatch(ctx, matchID)
+				if err != nil || reconciled.Player1Attempts != 1 || reconciled.Player1Score != 1 {
+					t.Fatalf("progress immediately after upgrade: %#v, %v", reconciled, err)
+				}
+			}
 			switch scenario {
 			case "concurrent deliveries":
 				const deliveries = 8
@@ -102,11 +131,46 @@ func TestPGJudgeCallbackAppliesMatchProgressOnce(t *testing.T) {
 				wantStatus = matches.MatchStatusFinished
 			}
 			final, err := matchRepo.GetMatch(ctx, matchID)
-			if err != nil || final.Player1Attempts != 1 || final.Player2Attempts != 0 || final.Status != wantStatus {
+			if err != nil || final.Player1Attempts != 1 || final.Player1Score != 1 || final.Player2Attempts != 0 || final.Status != wantStatus {
 				t.Fatalf("match after callbacks: %#v, %v", final, err)
 			}
 		})
 	}
+}
+
+func openLegacyMatchDatabase(t *testing.T) (*pgxpool.Pool, context.Context) {
+	t.Helper()
+	admin, ctx := testsupport.RequirePostgres(t)
+	dbName := "legacy_match_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	identifier := pgx.Identifier{dbName}.Sanitize()
+	if _, err := admin.Exec(ctx, "create database "+identifier); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec(ctx, "drop database "+identifier); err != nil {
+			t.Error(err)
+		}
+	})
+	cfg, err := pgxpool.ParseConfig(testsupport.PostgresDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.Database = dbName
+	db, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+	if err := database.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `
+		alter table submissions drop column match_progress_applied_at;
+		delete from schema_migrations where name = '040_match_submission_progress.sql';
+	`); err != nil {
+		t.Fatal(err)
+	}
+	return db, ctx
 }
 
 type interruptMatchFinalization struct {
