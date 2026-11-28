@@ -87,6 +87,10 @@ func TestTournamentRoundRobinLifecycle(t *testing.T) {
 		first.Items[0].Href != "/arena/match/"+matchID.String() {
 		t.Fatalf("first player inbox: %#v, %v", first, err)
 	}
+	pendingMatch, err := matchRepo.GetMatch(ctx, matchID)
+	if err != nil || pendingMatch.ReadyDeadlineAt == nil || !pendingMatch.ReadyDeadlineAt.Equal(*first.Items[0].DeadlineAt) {
+		t.Fatalf("tournament readiness deadline: %#v, %v", pendingMatch.ReadyDeadlineAt, err)
+	}
 	if err := inbox.MarkRead(ctx, player2, &first.Items[0].ID); err != nil {
 		t.Fatal(err)
 	}

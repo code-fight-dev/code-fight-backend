@@ -157,6 +157,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		submissionsMatchReader,
 	)
 	matchesService.SetNotifier(realtimeBroker)
+	matchesService.SetPendingTimeout(cfg.MatchPendingTimeout)
 	matchesService.SetMetrics(backendMetrics)
 	matchesHandler := matches.NewHandler(matchesService, cfg.MatchDuration)
 

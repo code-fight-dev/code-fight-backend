@@ -1418,6 +1418,7 @@ func fakeMatchRowValues(match Match) []any {
 		match.ExpiresAt,
 		match.CreatedAt,
 		match.UpdatedAt,
+		match.ReadyDeadlineAt,
 	}
 }
 
