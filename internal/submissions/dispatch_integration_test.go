@@ -105,3 +105,31 @@ func TestDurableDispatchFinishesInvalidRequest(t *testing.T) {
 		t.Fatalf("unexpected retry = %t, %v", processed, err)
 	}
 }
+
+func TestDurableDispatchDiscardsTimedOutSubmission(t *testing.T) {
+	db, ctx := testsupport.RequirePostgres(t)
+	repo := NewPGRepository(db)
+	user := createSubmissionTestUser(t, db, ctx)
+	task, _, _ := createSubmissionTestTask(t, db, ctx)
+	service := &Service{repo: repo, taskRepo: NewPGTaskRepository(db), maxSourceBytes: 65536}
+	service.judgeClient = dispatchTestClient{submit: func(context.Context, judge.SubmitRequest) (*judge.SubmitResponse, error) {
+		t.Fatal("timed-out submission was dispatched")
+		return nil, nil
+	}}
+	sub, err := service.CreateTaskSubmission(ctx, user, task, CreateSubmissionRequest{
+		Language: "go", LanguageVersion: "1.24", SourceCode: "package main",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `update submissions set status='failed', judge_result_timed_out_at=now()
+		where id=$1`, sub.ID); err != nil {
+		t.Fatal(err)
+	}
+	if processed, err := service.dispatchNext(ctx, repo); !processed || err != nil {
+		t.Fatalf("remove stale dispatch = %t, %v", processed, err)
+	}
+	if processed, err := service.dispatchNext(ctx, repo); processed || err != nil {
+		t.Fatalf("timed-out dispatch was left queued = %t, %v", processed, err)
+	}
+}
