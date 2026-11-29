@@ -15,6 +15,16 @@ import (
 )
 
 func TestScheduledTournamentWaitsForPreDeadlineVerdict(t *testing.T) {
+	t.Run("verdict arrives during grace period", func(t *testing.T) {
+		testScheduledTournamentJudgeResult(t, false)
+	})
+	t.Run("verdict never arrives", func(t *testing.T) {
+		testScheduledTournamentJudgeResult(t, true)
+	})
+}
+
+func testScheduledTournamentJudgeResult(t *testing.T, timeout bool) {
+	t.Helper()
 	db, ctx := testsupport.RequirePostgres(t)
 	service := NewService(db)
 	organizer := createTournamentPlayer(t, db, ctx, access.Organizer)
@@ -97,11 +107,36 @@ func TestScheduledTournamentWaitsForPreDeadlineVerdict(t *testing.T) {
 	finished := time.Now().UTC()
 	matchService := matches.NewService(matchRepo, nil, submissions.NewMatchReader(subRepo))
 	callbacks := submissions.NewService(subRepo, nil, nil, nil, matchService, "", "", 0, nil)
+	if timeout {
+		if _, err := db.Exec(ctx, `update tournaments set registration_closes_at=now()-interval '33 minutes',
+			starts_at=now()-interval '32 minutes', ends_at=now()-interval '31 minutes' where id=$1`, draft.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(ctx, `update submissions set created_at=now()-interval '31 minutes 1 second'
+			where id=$1`, accepted.ID); err != nil {
+			t.Fatal(err)
+		}
+		if advanced, err := service.advanceSchedule(ctx); !advanced || err != nil {
+			t.Fatalf("complete after Judge timeout: %v, %v", advanced, err)
+		}
+	}
 	if err := callbacks.HandleJudgeCallback(ctx, judge.CallbackPayload{
 		SubmissionID: accepted.ID, JudgeSubmissionID: judgeID, JudgeStatus: submissions.JudgeStatusFinished,
 		Verdict: &verdict, StartedAt: &started, FinishedAt: &finished,
 	}); err != nil {
 		t.Fatalf("apply the delayed Judge verdict: %v", err)
+	}
+	if timeout {
+		match, err := matchRepo.GetMatch(ctx, matchID)
+		if err != nil || match.Status != matches.MatchStatusCancelled || match.Player1Attempts != 0 || match.Player2Attempts != 0 {
+			t.Fatalf("timed-out match: %#v, %v", match, err)
+		}
+		submission, _, err := subRepo.GetByID(ctx, accepted.ID)
+		if err != nil || submission.Status != submissions.StatusFailed || submission.Verdict == nil ||
+			*submission.Verdict != submissions.VerdictSystemError || submission.ErrorMessage == nil {
+			t.Fatalf("timed-out submission: %#v, %v", submission, err)
+		}
+		return
 	}
 	if advanced, err := service.advanceSchedule(ctx); !advanced || err != nil {
 		t.Fatalf("complete after verdict: %v, %v", advanced, err)

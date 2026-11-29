@@ -3,32 +3,34 @@ package submissions
 import "time"
 
 type Submission struct {
-	ID                string
-	MatchID           *string
-	TaskID            string
-	UserID            string
-	Language          string
-	LanguageVersion   string
-	SourceCode        string
-	Status            string
-	Verdict           *string
-	JudgeSubmissionID *string
-	JudgeStatus       *string
-	ErrorMessage      *string
-	PassedTests       int
-	TotalTests        int
-	CompileTimeMs     *int
-	RunTimeMs         *int
-	PeakMemoryKb      *int
-	Score             int
-	ExitCode          *int
-	CompileLog        *string
-	StdoutTruncated   *string
-	StderrTruncated   *string
-	CreatedAt         time.Time
-	StartedAt         *time.Time
-	FinishedAt        *time.Time
-	UpdatedAt         time.Time
+	ID                    string
+	MatchID               *string
+	TournamentID          *string
+	TaskID                string
+	UserID                string
+	Language              string
+	LanguageVersion       string
+	SourceCode            string
+	Status                string
+	Verdict               *string
+	JudgeSubmissionID     *string
+	JudgeStatus           *string
+	ErrorMessage          *string
+	PassedTests           int
+	TotalTests            int
+	CompileTimeMs         *int
+	RunTimeMs             *int
+	PeakMemoryKb          *int
+	Score                 int
+	ExitCode              *int
+	CompileLog            *string
+	StdoutTruncated       *string
+	StderrTruncated       *string
+	CreatedAt             time.Time
+	StartedAt             *time.Time
+	FinishedAt            *time.Time
+	JudgeResultTimedOutAt *time.Time
+	UpdatedAt             time.Time
 }
 
 type SubmissionTestResult struct {

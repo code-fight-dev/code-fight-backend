@@ -87,16 +87,24 @@ func (s *Service) dispatchNext(ctx context.Context, repo *PGRepository) (bool, e
 	defer tx.Rollback(context.WithoutCancel(ctx))
 
 	var id string
-	var codeRun bool
+	var codeRun, timedOut bool
 	var request judge.SubmitRequest
-	err = tx.QueryRow(ctx, `select id, code_run_id is not null, payload from judge_dispatch
+	err = tx.QueryRow(ctx, `select id, code_run_id is not null, payload, exists (
+		select 1 from submissions s where s.id = judge_dispatch.submission_id and s.judge_result_timed_out_at is not null
+	) from judge_dispatch
 		where next_attempt_at <= now() order by next_attempt_at,id limit 1 for update skip locked`).
-		Scan(&id, &codeRun, &request)
+		Scan(&id, &codeRun, &request, &timedOut)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
+	}
+	if timedOut {
+		if _, err := tx.Exec(ctx, "delete from judge_dispatch where id=$1", id); err != nil {
+			return false, err
+		}
+		return true, tx.Commit(ctx)
 	}
 
 	request.CallbackURL = s.callbackURL
