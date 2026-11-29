@@ -31,7 +31,10 @@ const matchSelectColumns = `
 	finished_at,
 	expires_at,
 	created_at,
-	updated_at
+	updated_at,
+	case when status = 'pending' and exists (
+		select 1 from tournament_fixtures tf where tf.match_id = matches.id
+	) then created_at + interval '` + TournamentReadyInterval + `' end
 `
 
 const findQueuedOpponentQuery = `

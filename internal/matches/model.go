@@ -92,11 +92,12 @@ type Match struct {
 	Player1SolvedAt *time.Time `json:"player1_solved_at,omitempty"`
 	Player2SolvedAt *time.Time `json:"player2_solved_at,omitempty"`
 
-	StartedAt  *time.Time `json:"started_at,omitempty"`
-	FinishedAt *time.Time `json:"finished_at,omitempty"`
-	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+	StartedAt       *time.Time `json:"started_at,omitempty"`
+	FinishedAt      *time.Time `json:"finished_at,omitempty"`
+	ExpiresAt       *time.Time `json:"expires_at,omitempty"`
+	ReadyDeadlineAt *time.Time `json:"ready_deadline_at,omitempty"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
 }
 
 type CreateMatchInput struct {

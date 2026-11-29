@@ -87,6 +87,20 @@ func (s *Service) SetNotifier(notifier Notifier) {
 	s.notifier = notifier
 }
 
+func (s *Service) SetPendingTimeout(timeout time.Duration) {
+	if timeout > 0 {
+		s.pendingTimeout = timeout
+	}
+}
+
+func (s *Service) withReadyDeadline(match Match) Match {
+	if match.Status == MatchStatusPending && match.ReadyDeadlineAt == nil && !match.CreatedAt.IsZero() {
+		deadline := match.CreatedAt.Add(s.pendingTimeout)
+		match.ReadyDeadlineAt = &deadline
+	}
+	return match
+}
+
 func (s *Service) SetMetrics(metrics Metrics) {
 	s.metrics = metrics
 }
@@ -144,6 +158,7 @@ func (s *Service) createMatch(ctx context.Context, input CreateMatchInput, offer
 		return Match{}, err
 	}
 
+	created = s.withReadyDeadline(created)
 	s.cancelQueuedMatchCheck(input.Player1ID)
 	s.cancelQueuedMatchCheck(input.Player2ID)
 
@@ -204,6 +219,7 @@ func (s *Service) StartMatch(ctx context.Context, input StartMatchInput) (Match,
 	if err != nil {
 		return Match{}, err
 	}
+	updated = s.withReadyDeadline(updated)
 	if updated.Status == MatchStatusRunning {
 		s.publishMatch("match.started", updated)
 	} else {
@@ -233,6 +249,7 @@ func (s *Service) JoinQueue(ctx context.Context, input JoinQueueInput) (QueueRes
 		return QueueResult{}, err
 	}
 	if current.ID != uuid.Nil {
+		current = s.withReadyDeadline(current)
 		return QueueResult{Status: "matched", Match: &current}, nil
 	}
 
@@ -271,6 +288,7 @@ func (s *Service) enqueuePlayer(ctx context.Context, input JoinQueueInput) (Queu
 				return QueueResult{}, lookupErr
 			}
 			if match.ID != uuid.Nil {
+				match = s.withReadyDeadline(match)
 				return QueueResult{Status: "matched", Match: &match}, nil
 			}
 		}
@@ -737,7 +755,7 @@ func (s *Service) cancelExpiredPendingMatchOnRead(ctx context.Context, match Mat
 		s.publishMatch("match.cancelled", updated)
 		s.recordMatchCancelled("expired_on_read")
 	}
-	return updated, err
+	return s.withReadyDeadline(updated), err
 }
 
 func (s *Service) ListMatchSubmissions(ctx context.Context, matchID uuid.UUID, viewerID uuid.UUID) ([]MatchSubmission, error) {

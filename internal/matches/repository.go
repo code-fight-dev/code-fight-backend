@@ -888,6 +888,7 @@ func scanMatch(row matchScanner) (Match, error) {
 		&match.ExpiresAt,
 		&match.CreatedAt,
 		&match.UpdatedAt,
+		&match.ReadyDeadlineAt,
 	)
 	if err != nil {
 		return Match{}, err
