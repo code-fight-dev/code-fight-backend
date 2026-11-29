@@ -18,7 +18,7 @@ import (
 )
 
 func TestPGJudgeCallbackAppliesMatchProgressOnce(t *testing.T) {
-	for _, scenario := range []string{"sequential deliveries", "concurrent deliveries", "finalization retry", "legacy applied", "legacy unapplied"} {
+	for _, scenario := range []string{"sequential deliveries", "concurrent deliveries", "finalization retry", "legacy applied", "legacy unapplied", "legacy cancelled"} {
 		t.Run(scenario, func(t *testing.T) {
 			legacy := strings.HasPrefix(scenario, "legacy ")
 			openDB := testsupport.RequirePostgres
@@ -88,8 +88,23 @@ func TestPGJudgeCallbackAppliesMatchProgressOnce(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
+				if scenario == "legacy cancelled" {
+					if _, err := db.Exec(ctx, "update matches set status='cancelled' where id=$1", matchID); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if err := database.Migrate(ctx, db); err != nil {
 					t.Fatal(err)
+				}
+				if scenario == "legacy cancelled" {
+					if err := service.HandleJudgeCallback(ctx, payload); err != nil {
+						t.Fatal(err)
+					}
+					var applied bool
+					if err := db.QueryRow(ctx, "select match_progress_applied_at is not null from submissions where id=$1", id).Scan(&applied); err != nil || applied {
+						t.Fatalf("cancelled match result marked applied: %v, %v", applied, err)
+					}
+					return
 				}
 				reconciled, err := matchRepo.GetMatch(ctx, matchID)
 				if err != nil || reconciled.Player1Attempts != 1 || reconciled.Player1Score != 1 {

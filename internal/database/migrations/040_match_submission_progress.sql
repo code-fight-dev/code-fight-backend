@@ -32,8 +32,10 @@ set player1_attempts = greatest(m.player1_attempts, p.player1_attempts),
 from progress p
 where p.id = m.id;
 
--- Terminal matches remain unchanged. Saved accepted verdicts on live matches
--- can still trigger finalization on replay.
-update submissions
-set match_progress_applied_at = coalesce(finished_at, updated_at)
-where match_id is not null and status in ('finished', 'failed') and judge_submission_id is not null;
+-- Only live matches can consume a replay. Avoid rewriting the entire
+-- submission history while the migration holds the submissions table lock.
+update submissions s
+set match_progress_applied_at = coalesce(s.finished_at, s.updated_at)
+from matches m
+where m.id = s.match_id and m.status in ('pending', 'running')
+  and s.status in ('finished', 'failed') and s.judge_submission_id is not null;
