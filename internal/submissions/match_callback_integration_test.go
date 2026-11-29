@@ -160,6 +160,113 @@ func TestPGJudgeCallbackAppliesMatchProgressOnce(t *testing.T) {
 	}
 }
 
+func TestMatchProgressMigrationsExcludeRejectedDispatches(t *testing.T) {
+	for _, scenario := range []string{"before migration 040", "after migration 040"} {
+		t.Run(scenario, func(t *testing.T) {
+			db, ctx := openLegacyMatchDatabase(t)
+			forward := scenario == "after migration 040"
+			if forward {
+				if err := database.Migrate(ctx, db); err != nil {
+					t.Fatal(err)
+				}
+			}
+			repo := NewPGRepository(db)
+			matchRepo := matches.NewRepository(db)
+			player1 := createSubmissionTestUser(t, db, ctx)
+			player2 := createSubmissionTestUser(t, db, ctx)
+			taskID, _, _ := createSubmissionTestTask(t, db, ctx)
+			matchID := uuid.New()
+			if _, err := matchRepo.CreateMatch(ctx, matches.Match{
+				ID: matchID, Player1ID: player1, Player2ID: player2, TaskID: &taskID,
+				TaskMode: matches.TaskModeNormal, RatingMode: "global",
+				Status: matches.MatchStatusPending, JudgeStatus: matches.JudgeStatusNotStarted,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				_, _ = db.Exec(ctx, "delete from submissions where match_id=$1", matchID)
+				_, _ = db.Exec(ctx, "delete from matches where id=$1", matchID)
+			})
+			for _, player := range []uuid.UUID{player1, player2} {
+				if _, err := matchRepo.StartMatch(ctx, matchID, player, time.Minute); err != nil {
+					t.Fatal(err)
+				}
+			}
+			service := NewService(repo, NewPGTaskRepository(db), matchRepo, nil, nil, "", "", 65536, nil)
+			code := CreateSubmissionRequest{Language: "go", LanguageVersion: "1.24", SourceCode: "package main"}
+			var rejectedIDs []string
+			for _, player := range []uuid.UUID{player1, player1, player2} {
+				rejected, err := service.CreateMatchSubmission(ctx, player, matchID, code)
+				if err != nil {
+					t.Fatal(err)
+				}
+				service.judgeClient = dispatchTestClient{submit: func(_ context.Context, request judge.SubmitRequest) (*judge.SubmitResponse, error) {
+					if request.SubmissionID != rejected.ID || !request.DurableDispatch {
+						t.Fatalf("unexpected durable dispatch: %s", request.SubmissionID)
+					}
+					return nil, &judge.SubmitHTTPError{Status: 400, Code: "validation_error"}
+				}}
+				if processed, err := service.dispatchNext(ctx, repo); !processed || !permanentJudgeRejection(err) {
+					t.Fatalf("reject dispatch: %v, %v", processed, err)
+				}
+				rejectedIDs = append(rejectedIDs, rejected.ID)
+			}
+			executed, err := service.CreateMatchSubmission(ctx, player1, matchID, code)
+			if err != nil {
+				t.Fatal(err)
+			}
+			service.judgeClient = dispatchTestClient{submit: func(_ context.Context, request judge.SubmitRequest) (*judge.SubmitResponse, error) {
+				return &judge.SubmitResponse{JudgeSubmissionID: request.SubmissionID, Status: JudgeStatusQueued}, nil
+			}}
+			if processed, err := service.dispatchNext(ctx, repo); !processed || err != nil {
+				t.Fatalf("deliver valid dispatch: %v, %v", processed, err)
+			}
+			now := time.Now().UTC().Truncate(time.Microsecond)
+			verdict := VerdictWrongAnswer
+			result := judge.CallbackPayload{SubmissionID: executed.ID, JudgeSubmissionID: executed.ID,
+				JudgeStatus: JudgeStatusFinished, Verdict: &verdict, StartedAt: &now, FinishedAt: &now, Score: 1}
+			if err := service.HandleJudgeCallback(ctx, result); err != nil {
+				t.Fatal(err)
+			}
+			if forward {
+				// Reproduce the legacy counters and marker values written by 040.
+				// Player 2 already had a higher legacy counter than 040's count.
+				if _, err := db.Exec(ctx, `update matches set player1_attempts=3, player1_score=1,
+					player2_attempts=4 where id=$1`, matchID); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Exec(ctx, `update submissions set match_progress_applied_at=finished_at where match_id=$1`, matchID); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Exec(ctx, `delete from schema_migrations where name='049_reconcile_rejected_match_submissions.sql'`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := database.Migrate(ctx, db); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.Migrate(ctx, db); err != nil {
+				t.Fatal(err)
+			}
+			wantPlayer2 := 0
+			if forward {
+				wantPlayer2 = 4
+			}
+			match, err := matchRepo.GetMatch(ctx, matchID)
+			if err != nil || match.Player1Attempts != 1 || match.Player1Score != 1 || match.Player2Attempts != wantPlayer2 {
+				t.Fatalf("attempts and score after upgrade: player 1=%d score=%d, player 2=%d, error=%v",
+					match.Player1Attempts, match.Player1Score, match.Player2Attempts, err)
+			}
+			for i, id := range append(rejectedIDs, executed.ID) {
+				var applied bool
+				if err := db.QueryRow(ctx, `select match_progress_applied_at is not null from submissions where id=$1`, id).Scan(&applied); err != nil || applied != (i == len(rejectedIDs)) {
+					t.Fatalf("progress marker for submission %s: %v, %v", id, applied, err)
+				}
+			}
+		})
+	}
+}
+
 func openLegacyMatchDatabase(t *testing.T) (*pgxpool.Pool, context.Context) {
 	t.Helper()
 	admin, ctx := testsupport.RequirePostgres(t)
