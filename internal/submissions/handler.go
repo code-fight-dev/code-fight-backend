@@ -200,6 +200,10 @@ func (h *Handler) JudgeCallback(c *fiber.Ctx) error {
 }
 
 func mapServiceError(err error) error {
+	var replayError *fiber.Error
+	if errors.As(err, &replayError) {
+		return replayError
+	}
 	switch {
 	case errors.Is(err, ErrSubmissionNotFound):
 		return fiber.NewError(fiber.StatusNotFound, err.Error())
