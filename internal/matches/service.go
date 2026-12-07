@@ -800,6 +800,17 @@ func (s *Service) GetMatchReplay(ctx context.Context, matchID uuid.UUID, viewerI
 		return MatchReplay{}, ErrMatchReplayUnavailable
 	}
 
+	if access, ok := s.repo.(interface {
+		CanReadTournamentReplay(context.Context, uuid.UUID) (bool, error)
+	}); ok {
+		allowed, err := access.CanReadTournamentReplay(ctx, matchID)
+		if err != nil {
+			return MatchReplay{}, err
+		}
+		if !allowed {
+			return MatchReplay{}, ErrMatchReplayUnavailable
+		}
+	}
 	players, err := s.repo.ListMatchReplayPlayers(ctx, match.Player1ID, match.Player2ID)
 	if err != nil {
 		return MatchReplay{}, err
@@ -816,6 +827,7 @@ func (s *Service) GetMatchReplay(ctx context.Context, matchID uuid.UUID, viewerI
 	}
 
 	return MatchReplay{
+		RecordingVersion: 2,
 		Permissions: MatchReplayPermissions{
 			CanViewReplay:     true,
 			CanViewSourceCode: true,

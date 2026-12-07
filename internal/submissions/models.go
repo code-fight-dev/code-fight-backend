@@ -1,8 +1,13 @@
 package submissions
 
-import "time"
+import (
+	"time"
+
+	"code-fight-backend/internal/editorreplay"
+)
 
 type Submission struct {
+	Replay                *editorreplay.Action
 	ID                    string
 	MatchID               *string
 	TournamentID          *string
@@ -46,6 +51,7 @@ type SubmissionTestResult struct {
 }
 
 type CodeRun struct {
+	Replay            *editorreplay.Action
 	ID                string
 	TaskID            string
 	UserID            string
