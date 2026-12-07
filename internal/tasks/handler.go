@@ -105,6 +105,13 @@ func (h *Handler) GetChallengeByID(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid task id")
 	}
 
+	tournamentID := strings.TrimSpace(c.Query("tournamentId"))
+	if c.Context().QueryArgs().Has("tournamentId") {
+		if _, err := uuid.Parse(tournamentID); err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, "invalid tournament id")
+		}
+	}
+
 	challenge, err := h.service.GetChallengeByID(c.Context(), taskID)
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
@@ -117,12 +124,17 @@ func (h *Handler) GetChallengeByID(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
+	if tournamentID != "" && !ok {
+		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
+	}
 	if ok {
-		history, err := h.service.ListUserTaskSubmissions(
-			c.Context(),
-			challenge.TaskID,
-			user.ID.String(),
-		)
+		c.Set("Cache-Control", "private, no-store")
+		var history []TaskSubmission
+		if tournamentID != "" {
+			history, err = h.service.ListUserContestTaskSubmissions(c.Context(), challenge.TaskID, user.ID.String(), tournamentID)
+		} else {
+			history, err = h.service.ListUserTaskSubmissions(c.Context(), challenge.TaskID, user.ID.String())
+		}
 		if err != nil {
 			return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 		}

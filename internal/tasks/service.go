@@ -21,6 +21,7 @@ type TaskRepository interface {
 	ListChallengesForUser(ctx context.Context, userID string) ([]ChallengeListItem, error)
 	GetUserTaskStats(ctx context.Context, userID string) (UserTaskStats, error)
 	ListUserTaskSubmissions(ctx context.Context, taskID string, userID string) ([]TaskSubmission, error)
+	ListUserContestTaskSubmissions(ctx context.Context, taskID string, userID string, tournamentID string) ([]TaskSubmission, error)
 	GetChallengeBySlug(ctx context.Context, slug string) (*Challenge, error)
 	GetChallengeByID(ctx context.Context, taskID string) (*Challenge, error)
 }
@@ -97,6 +98,15 @@ func (s *Service) GetChallengeBySlug(ctx context.Context, slug string) (*Challen
 	capabilities.filterChallenge(challenge)
 
 	return challenge, nil
+}
+
+func (s *Service) ListUserContestTaskSubmissions(
+	ctx context.Context,
+	taskID string,
+	userID string,
+	tournamentID string,
+) ([]TaskSubmission, error) {
+	return s.repo.ListUserContestTaskSubmissions(ctx, taskID, userID, tournamentID)
 }
 
 func (s *Service) GetChallengeByID(ctx context.Context, taskID string) (*Challenge, error) {
