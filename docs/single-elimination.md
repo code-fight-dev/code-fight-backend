@@ -15,6 +15,12 @@ the tournament closes without a champion.
 `nextSlotSide` (1 or 2). Empty sides and the final slot's destination are null.
 Before the draw the slots array is empty.
 
+`bracket.schedulingOpen` is true only while the tournament is running and the
+server deadline has not passed. Use it together with organizer permissions and
+slot status to offer activation or replay scheduling. It is false during Judge
+settlement, even if a slot remains `ready` or `replay_required`. Older responses
+without this field must not offer these actions; existing match entry is unaffected.
+
 Render slots by status. A `waiting` slot depends on an earlier round. A
 `bye` identifies an automatic advance. For `ready` and `replay_required`,
 the organizer can start a duel via the existing fixture scheduling endpoint.

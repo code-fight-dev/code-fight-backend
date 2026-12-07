@@ -343,6 +343,8 @@ func (s *Service) Transition(ctx context.Context, actorID, id uuid.UUID, input T
 	return tx.Commit(ctx)
 }
 
+const fixtureSchedulingWindow = `(t.ends_at is null or t.ends_at > clock_timestamp())`
+
 func (s *Service) ScheduleFixture(ctx context.Context, actorID, tournamentID, fixtureID uuid.UUID, requestID string) (uuid.UUID, error) {
 	ctx, tx, cleanup, err := managementtx.Begin(ctx, s.db)
 	if err != nil {
@@ -386,7 +388,7 @@ func (s *Service) ScheduleFixture(ctx context.Context, actorID, tournamentID, fi
 insert into matches (id,task_id,task_difficulty_snapshot,player1_id,player2_id,is_rated)
 select $1,t.task_id,task.difficulty,$3,$4,false
 from tournaments t join tasks task on task.id=t.task_id and task.is_active
-where t.id=$2 and (t.ends_at is null or t.ends_at > clock_timestamp())
+where t.id=$2 and `+fixtureSchedulingWindow+`
 returning least(created_at + interval '`+matches.TournamentReadyInterval+`', $5::timestamptz)`,
 		matchID, tournamentID, player1, player2, draft.EndsAt).Scan(&deadline)
 	if errors.Is(err, pgx.ErrNoRows) {
