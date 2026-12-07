@@ -161,23 +161,17 @@ func newReplayCaptureLimiter(max int, window time.Duration) fiber.Handler {
 		now := time.Now()
 
 		mu.Lock()
-		defer mu.Unlock()
-
 		current := buckets[key]
 		if current.resetAt.IsZero() || now.After(current.resetAt) {
-			buckets[key] = bucket{
-				count:   1,
-				resetAt: now.Add(window),
-			}
-			return c.Next()
+			current = bucket{resetAt: now.Add(window)}
 		}
-
 		if current.count >= max {
+			mu.Unlock()
 			return fiber.NewError(fiber.StatusTooManyRequests, "too many replay ingest requests")
 		}
-
 		current.count++
 		buckets[key] = current
+		mu.Unlock()
 
 		return c.Next()
 	}

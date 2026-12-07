@@ -1,8 +1,10 @@
 package editorreplay
 
 const settledActivitySQL = `
+select *
+from (
 select
-    a.action_id, a.execution_id,
+    a.page_id, a.action_id, a.execution_id,
     coalesce(sub.verdict, run.verdict, ''),
     coalesce(sub.status, run.status),
     coalesce(sub.updated_at, run.updated_at),
@@ -31,8 +33,12 @@ left join submissions sub on a.event_type = 'submit'
     and sub.tournament_id is not distinct from t.tournament_id
 left join code_runs run on a.event_type = 'run'
     and run.id = a.execution_id and run.user_id = t.user_id and run.task_id = t.task_id
-where a.track_id = $1 and coalesce(sub.status, run.status) in ('finished', 'failed')
-order by a.t_ms, a.action_id
+where a.track_id = $1 and a.page_id > $2
+    and coalesce(sub.status, run.status) in ('finished', 'failed')
+) activity
+where not has_action or not has_verdict
+order by page_id
+limit $3
 `
 
 const authorizeMatchSQL = `

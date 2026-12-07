@@ -246,4 +246,83 @@ func TestContestReplayIsolationDurabilityAndPagination(t *testing.T) {
 	if _, err = store.Read(ctx, scope, users[2], 0); err == nil {
 		t.Fatal("completion disclosed source to unrelated user")
 	}
+
+	t.Run("bounds encoded snapshots and recovered activity without losing entries", func(t *testing.T) {
+		var trackID uuid.UUID
+		if err := db.QueryRow(ctx, "select id from editor_replay_tracks where identity=$1", other.identity()).Scan(&trackID); err != nil {
+			t.Fatal(err)
+		}
+		// JSON escapes each '<' into six bytes. Exercise the wire-size limit.
+		queries := []string{
+			`insert into editor_replay_events(track_id,seq,t_ms,event_type,payload)
+			  select $1,n,n,'language_switch','{"language":"python"}' from generate_series(1,5) n`,
+			`insert into editor_replay_snapshots(track_id,seq,t_ms,language,source_code)
+			  select $1,n,n,'python',repeat('<',262144) from generate_series(1,5) n`,
+			`update editor_replay_tracks set last_seq=5,last_t_ms=5 where id=$1`,
+		}
+		for _, query := range queries {
+			if _, err := db.Exec(ctx, query, trackID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err := db.Exec(ctx, `with runs as (
+			insert into code_runs(id,task_id,user_id,language,language_version,source_code,status,verdict)
+			select gen_random_uuid(),$2,$3,'python','3.12','pass','finished','accepted' from generate_series(1,103)
+			returning id
+		)
+		insert into editor_replay_actions(track_id,action_id,event_type,execution_id,t_ms)
+		select $1,id,'run',id,5 from runs`, trackID, other.TaskID, other.UserID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_, _ = db.Exec(ctx, `delete from code_runs where id in (
+				select execution_id from editor_replay_actions where track_id=$1
+			)`, trackID)
+		})
+
+		seenEvents := make(map[int64]bool)
+		seenSnapshots := make(map[int64]bool)
+		recovered := map[string]int{}
+		var cursor int64
+		for pageNumber := 0; ; pageNumber++ {
+			if pageNumber == 10 {
+				t.Fatal("pagination did not terminate")
+			}
+			page, err := store.Read(ctx, other, users[0], cursor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wire, err := json.Marshal(page)
+			if err != nil || len(wire) > 4*1024*1024 || len(page.Timeline.Events) > replayPageEvents {
+				t.Fatalf("page %d: %d bytes, %d events, error %v", pageNumber, len(wire), len(page.Timeline.Events), err)
+			}
+			if pageNumber == 0 && (page.NextCursor == nil || *page.NextCursor >= 5) {
+				t.Fatal("first page must stop at the snapshot byte budget")
+			}
+			for _, event := range page.Timeline.Events {
+				if seenEvents[event.Seq] {
+					t.Fatalf("duplicate event %d", event.Seq)
+				}
+				seenEvents[event.Seq] = true
+				recovered[event.Type]++
+			}
+			for _, snapshot := range page.Timeline.Snapshots {
+				if seenSnapshots[snapshot.Seq] {
+					t.Fatalf("duplicate snapshot %d", snapshot.Seq)
+				}
+				seenSnapshots[snapshot.Seq] = true
+			}
+			if page.NextCursor == nil {
+				break
+			}
+			if *page.NextCursor <= cursor {
+				t.Fatalf("cursor failed to advance from %d to %d", cursor, *page.NextCursor)
+			}
+			cursor = *page.NextCursor
+		}
+		if len(seenSnapshots) != 6 || recovered["language_switch"] != 5 || recovered["run"] != 103 || recovered["verdict"] != 103 {
+			t.Fatalf("missing replay data: %d snapshots, %v events", len(seenSnapshots), recovered)
+		}
+	})
 }

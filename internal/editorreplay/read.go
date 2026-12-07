@@ -2,9 +2,18 @@ package editorreplay
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+const (
+	replayPageEvents = 200
+	// Reserve space for the replay envelope and JSON array delimiters.
+	replayPageBytes = 4*1024*1024 - 4096
 )
 
 type Player struct {
@@ -64,11 +73,16 @@ func (s *Store) Tracks(ctx context.Context, scope Scope, viewer uuid.UUID) ([]Tr
 }
 func (s *Store) Read(ctx context.Context, scope Scope, viewer uuid.UUID, cursor int64) (Page, error) {
 	result := Page{Permissions: map[string]bool{"can_view_replay": true, "can_view_source_code": true}, TaskID: scope.TaskID, Timeline: Timeline{Version: 2, Events: []ReadEvent{}, Snapshots: []ReadSnapshot{}}}
-	if _, err := authorize(ctx, s.db, &scope, viewer, true); err != nil {
+	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return result, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := authorize(ctx, tx, &scope, viewer, true); err != nil {
 		return result, err
 	}
 	var id uuid.UUID
-	err := s.db.QueryRow(ctx, `select id,started_at,last_t_ms from editor_replay_tracks where identity=$1`, scope.identity()).Scan(&id, &result.Track.StartedAt, &result.Track.DurationMs)
+	err = tx.QueryRow(ctx, `select id,started_at,last_t_ms from editor_replay_tracks where identity=$1`, scope.identity()).Scan(&id, &result.Track.StartedAt, &result.Track.DurationMs)
 	if err != nil {
 		return result, err
 	}
@@ -78,67 +92,95 @@ func (s *Store) Read(ctx context.Context, scope Scope, viewer uuid.UUID, cursor 
 		result.TournamentID = &scope.TournamentID
 	}
 	// Display names are public; source access was checked independently above.
-	err = s.db.QueryRow(ctx, `select id,username from users where id=$1`, scope.UserID).Scan(&result.Player.ID, &result.Player.Username)
+	err = tx.QueryRow(ctx, `select id,username from users where id=$1`, scope.UserID).Scan(&result.Player.ID, &result.Player.Username)
 	if err != nil {
 		return result, err
 	}
 	result.Player.DisplayName = result.Player.Username
-	rows, err := s.db.Query(ctx, `select seq,t_ms,event_type,payload from editor_replay_events where track_id=$1 and seq>$2 order by seq limit 201`, id, cursor)
-	if err != nil {
-		return result, err
-	}
-	for rows.Next() {
-		item := ReadEvent{UserID: scope.UserID}
-		if err := rows.Scan(&item.Seq, &item.TMs, &item.EventType, &item.Payload); err != nil {
-			rows.Close()
-			return result, err
-		}
-		item.Type = item.EventType
-		result.Timeline.Events = append(result.Timeline.Events, item)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return result, err
-	}
-	upper := int64(9223372036854775807)
-	if len(result.Timeline.Events) > 200 {
-		result.Timeline.Events = result.Timeline.Events[:200]
-		upper = result.Timeline.Events[199].Seq
-		result.NextCursor = &upper
-	}
-	rows, err = s.db.Query(ctx, `select seq,t_ms,language,source_code from editor_replay_snapshots where track_id=$1 and seq<=$3 and (seq>$2 or ($2=0 and seq=0)) order by seq`, id, cursor, upper)
-	if err != nil {
-		return result, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		item := ReadSnapshot{UserID: scope.UserID}
-		if err := rows.Scan(&item.Seq, &item.TMs, &item.Language, &item.SourceCode); err != nil {
-			return result, err
-		}
-		result.Timeline.Snapshots = append(result.Timeline.Snapshots, item)
-	}
-	if err := rows.Err(); err != nil {
-		return result, err
-	}
-	rows.Close()
-	if result.NextCursor == nil {
-		var lastSeq int64
-		if err := s.db.QueryRow(ctx, `select last_seq from editor_replay_tracks where id=$1`, id).Scan(&lastSeq); err != nil {
-			return result, err
-		}
-		activity, err := s.settledActivity(ctx, id, lastSeq)
+	budget := replayPageBytes
+	if cursor < recoveryCursorBase {
+		cursor, err = readStoredTimeline(ctx, tx, id, scope.UserID, cursor, &result, &budget)
 		if err != nil {
 			return result, err
 		}
-		result.Timeline.Events = append(result.Timeline.Events, activity...)
-		for _, event := range activity {
-			if event.TMs > result.Timeline.DurationMs {
-				result.Timeline.DurationMs = event.TMs
-			}
-		}
-		result.Track.DurationMs = result.Timeline.DurationMs
 	}
+	if result.NextCursor == nil {
+		if err := readSettledActivity(ctx, tx, id, cursor, &result, &budget); err != nil {
+			return result, err
+		}
+	}
+	result.Track.DurationMs = result.Timeline.DurationMs
 	return result, nil
+}
+
+func replayJSONSize(value any) (int, error) {
+	data, err := json.Marshal(value)
+	return len(data) + 1, err // Include an array separator.
+}
+
+func readStoredTimeline(ctx context.Context, db pgx.Tx, trackID, userID uuid.UUID, cursor int64, page *Page, budget *int) (int64, error) {
+	if cursor == 0 {
+		initial := ReadSnapshot{UserID: userID}
+		err := db.QueryRow(ctx, `select t_ms,language,source_code from editor_replay_snapshots where track_id=$1 and seq=0`, trackID).
+			Scan(&initial.TMs, &initial.Language, &initial.SourceCode)
+		if err == nil {
+			size, err := replayJSONSize(initial)
+			if err != nil {
+				return cursor, err
+			}
+			*budget -= size
+			page.Timeline.Snapshots = append(page.Timeline.Snapshots, initial)
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return cursor, err
+		}
+	}
+	// Keep each checkpoint with its event so a page boundary cannot omit it.
+	rows, err := db.Query(ctx, `
+		select e.seq,e.t_ms,e.event_type,e.payload,s.t_ms,s.language,s.source_code
+		from editor_replay_events e
+		left join editor_replay_snapshots s on s.track_id=e.track_id and s.seq=e.seq
+		where e.track_id=$1 and e.seq>$2 order by e.seq limit $3`, trackID, cursor, replayPageEvents+1)
+	if err != nil {
+		return cursor, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if len(page.Timeline.Events) == replayPageEvents {
+			page.NextCursor = &cursor
+			return cursor, nil
+		}
+		event := ReadEvent{UserID: userID}
+		var snapshotTime *int64
+		var language, source *string
+		if err := rows.Scan(&event.Seq, &event.TMs, &event.EventType, &event.Payload, &snapshotTime, &language, &source); err != nil {
+			return cursor, err
+		}
+		event.Type = event.EventType
+		size, err := replayJSONSize(event)
+		if err != nil {
+			return cursor, err
+		}
+		var snapshot ReadSnapshot
+		if snapshotTime != nil {
+			snapshot = ReadSnapshot{UserID: userID, Snapshot: Snapshot{
+				Seq: event.Seq, TMs: *snapshotTime, Language: *language, SourceCode: *source,
+			}}
+			snapshotSize, err := replayJSONSize(snapshot)
+			if err != nil {
+				return cursor, err
+			}
+			size += snapshotSize
+		}
+		if size > *budget {
+			page.NextCursor = &cursor
+			return cursor, nil
+		}
+		*budget -= size
+		page.Timeline.Events = append(page.Timeline.Events, event)
+		if snapshotTime != nil {
+			page.Timeline.Snapshots = append(page.Timeline.Snapshots, snapshot)
+		}
+		cursor = event.Seq
+	}
+	return cursor, rows.Err()
 }
