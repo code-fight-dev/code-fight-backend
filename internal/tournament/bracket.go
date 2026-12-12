@@ -11,8 +11,9 @@ import (
 const singleElimination = "single_elimination"
 
 type Bracket struct {
-	ChampionID *uuid.UUID    `json:"championId"`
-	Slots      []BracketSlot `json:"slots"`
+	SchedulingOpen bool          `json:"schedulingOpen"`
+	ChampionID     *uuid.UUID    `json:"championId"`
+	Slots          []BracketSlot `json:"slots"`
 }
 
 type BracketSlot struct {
@@ -59,6 +60,10 @@ func readBracket(ctx context.Context, tx pgx.Tx, summary Summary) (*Bracket, err
 		return nil, err
 	}
 	bracket := &Bracket{Slots: slots}
+	if err := tx.QueryRow(ctx, `select t.status='running' and `+fixtureSchedulingWindow+`
+		from tournaments t where t.id=$1`, summary.ID).Scan(&bracket.SchedulingOpen); err != nil {
+		return nil, err
+	}
 	if len(slots) > 0 && summary.Status == "completed" {
 		bracket.ChampionID = slots[len(slots)-1].WinnerID
 	}
