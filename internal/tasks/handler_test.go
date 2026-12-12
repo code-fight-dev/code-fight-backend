@@ -332,6 +332,7 @@ func taskHandlerRequestWithCookie(t *testing.T, app *fiber.App, method, path, bo
 }
 
 type fakeTaskHandlerRepo struct {
+	historyScope []string
 	items        []ChallengeListItem
 	challenge    *Challenge
 	stats        UserTaskStats
@@ -368,6 +369,11 @@ func (r *fakeTaskHandlerRepo) ListUserTaskSubmissions(context.Context, string, s
 		return nil, r.historyErr
 	}
 	return r.history, nil
+}
+
+func (r *fakeTaskHandlerRepo) ListUserContestTaskSubmissions(_ context.Context, taskID, userID, tournamentID string) ([]TaskSubmission, error) {
+	r.historyScope = []string{taskID, userID, tournamentID}
+	return r.history, r.historyErr
 }
 
 func (r *fakeTaskHandlerRepo) GetChallengeBySlug(context.Context, string) (*Challenge, error) {

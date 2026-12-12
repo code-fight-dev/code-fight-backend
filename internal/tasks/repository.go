@@ -225,6 +225,24 @@ func (r *Repository) ListUserTaskSubmissions(
 	taskID string,
 	userID string,
 ) ([]TaskSubmission, error) {
+	return r.listUserTaskSubmissions(ctx, taskID, userID, nil)
+}
+
+func (r *Repository) ListUserContestTaskSubmissions(
+	ctx context.Context,
+	taskID string,
+	userID string,
+	tournamentID string,
+) ([]TaskSubmission, error) {
+	return r.listUserTaskSubmissions(ctx, taskID, userID, &tournamentID)
+}
+
+func (r *Repository) listUserTaskSubmissions(
+	ctx context.Context,
+	taskID string,
+	userID string,
+	tournamentID *string,
+) ([]TaskSubmission, error) {
 	const q = `
 select
 	id::text,
@@ -271,11 +289,12 @@ where str.submission_id = submissions.id
 ) test_results on true
 where submissions.task_id = $1
   and submissions.user_id = $2
+  and ($3::uuid is null or (submissions.tournament_id = $3 and submissions.match_id is null))
 order by submissions.created_at desc
 limit 100
 `
 
-	rows, err := r.db.Query(ctx, q, taskID, userID)
+	rows, err := r.db.Query(ctx, q, taskID, userID, tournamentID)
 	if err != nil {
 		return nil, err
 	}

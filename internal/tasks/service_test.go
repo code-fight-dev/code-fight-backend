@@ -134,6 +134,10 @@ func (r *fakeTaskRepo) ListUserTaskSubmissions(context.Context, string, string) 
 	return r.submissions, nil
 }
 
+func (r *fakeTaskRepo) ListUserContestTaskSubmissions(_ context.Context, taskID, userID, tournamentID string) ([]TaskSubmission, error) {
+	return r.submissions, nil
+}
+
 func (r *fakeTaskRepo) GetChallengeBySlug(context.Context, string) (*Challenge, error) {
 	return cloneChallenge(r.challenge), nil
 }
