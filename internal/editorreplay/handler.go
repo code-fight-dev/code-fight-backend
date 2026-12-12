@@ -34,6 +34,11 @@ func handle(store *Store, action string, match bool) fiber.Handler {
 		if err != nil {
 			return err
 		}
+		// A tab can outlive the session that owns its local editor queue.
+		// Check before opening a track or forwarding to legacy Arena ingestion.
+		if c.Context().QueryArgs().Has("expectedOwnerId") && c.Query("expectedOwnerId") != actor.String() {
+			return fiber.ErrForbidden
+		}
 		scope := Scope{UserID: actor}
 		if match {
 			scope.MatchID, err = uuid.Parse(c.Params("id"))
