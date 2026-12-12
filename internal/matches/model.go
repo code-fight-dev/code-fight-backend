@@ -292,8 +292,9 @@ type MatchReplayTimeline struct {
 }
 
 type MatchReplay struct {
-	Permissions MatchReplayPermissions `json:"permissions"`
-	Match       Match                  `json:"match"`
-	Players     []MatchReplayPlayer    `json:"players"`
-	Timeline    MatchReplayTimeline    `json:"timeline"`
+	RecordingVersion int                    `json:"recording_version,omitempty"`
+	Permissions      MatchReplayPermissions `json:"permissions"`
+	Match            Match                  `json:"match"`
+	Players          []MatchReplayPlayer    `json:"players"`
+	Timeline         MatchReplayTimeline    `json:"timeline"`
 }

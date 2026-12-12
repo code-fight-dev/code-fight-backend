@@ -2,11 +2,48 @@ package http
 
 import (
 	nethttp "net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 )
+
+func TestReplayCaptureLimiterDoesNotHoldLockDuringIngest(t *testing.T) {
+	app := fiber.New()
+	app.Use(newReplayCaptureLimiter(1, time.Minute))
+	entered := make(chan struct{})
+	unblock := make(chan struct{})
+	defer close(unblock)
+	app.Post("/api/tournaments/:id/problems/:task/replay/events", func(c *fiber.Ctx) error {
+		if c.Params("id") == "first" {
+			close(entered)
+			<-unblock
+		}
+		return c.SendStatus(fiber.StatusAccepted)
+	})
+	submit := func(id string) int {
+		request := httptest.NewRequest(nethttp.MethodPost, "/api/tournaments/"+id+"/problems/task/replay/events", nil)
+		response, err := app.Test(request, 2000)
+		if err != nil {
+			return 0
+		}
+		defer response.Body.Close()
+		return response.StatusCode
+	}
+	go submit("first")
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first ingest never entered the handler")
+	}
+	if status := submit("second"); status != fiber.StatusAccepted {
+		t.Fatalf("independent contest could not ingest while the first was blocked: %d", status)
+	}
+	if status := submit("second"); status != fiber.StatusTooManyRequests {
+		t.Fatalf("rate limit no longer applies to the second contest: %d", status)
+	}
+}
 
 func TestRequireAllowedOrigin(t *testing.T) {
 	app := fiber.New()

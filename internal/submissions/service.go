@@ -135,6 +135,7 @@ func (s *Service) createTaskSubmission(
 
 	now := time.Now().UTC()
 	sub := &Submission{
+		Replay:          input.Replay,
 		ID:              uuid.NewString(),
 		TournamentID:    tournamentID,
 		TaskID:          taskID.String(),
@@ -197,6 +198,7 @@ func (s *Service) CreateTaskCodeRun(
 
 	now := time.Now().UTC()
 	run := &CodeRun{
+		Replay:          input.Replay,
 		ID:              uuid.NewString(),
 		TaskID:          taskID.String(),
 		UserID:          userID.String(),
@@ -269,6 +271,7 @@ func (s *Service) CreateMatchSubmission(
 	now := time.Now().UTC()
 	matchIDStr := match.ID.String()
 	sub := &Submission{
+		Replay:          input.Replay,
 		ID:              uuid.NewString(),
 		MatchID:         &matchIDStr,
 		TaskID:          match.TaskID.String(),

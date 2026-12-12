@@ -9,6 +9,7 @@ import (
 	"code-fight-backend/internal/administration"
 	"code-fight-backend/internal/auth"
 	"code-fight-backend/internal/config"
+	"code-fight-backend/internal/editorreplay"
 	"code-fight-backend/internal/leaderboard"
 	"code-fight-backend/internal/managementhttp"
 	"code-fight-backend/internal/matches"
@@ -129,7 +130,10 @@ func New(
 		authHandler.RequireAuth,
 		newReplayCaptureLimiter(120, time.Minute),
 	)
+	editorReplayStore := editorreplay.NewStore(db)
+	editorreplay.RegisterMatchRoutes(matchesGroup, editorReplayStore)
 	matchesHandler.RegisterRoutes(matchesGroup)
+	editorreplay.RegisterContestRoutes(protectedGroup("/api/tournaments", authHandler.RequireAuth, newReplayCaptureLimiter(120, time.Minute)), editorReplayStore)
 
 	eventsGroup := protectedGroup("/api/events", authHandler.RequireAuth)
 	realtimeHandler.RegisterRoutes(eventsGroup, authHandler.StreamSessionCheck)

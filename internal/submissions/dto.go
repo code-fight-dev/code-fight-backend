@@ -1,12 +1,16 @@
 package submissions
 
+import "code-fight-backend/internal/editorreplay"
+
 type CreateSubmissionRequest struct {
-	Language        string `json:"language"`
-	LanguageVersion string `json:"language_version"`
-	SourceCode      string `json:"source_code"`
+	Replay          *editorreplay.Action `json:"replay,omitempty"`
+	Language        string               `json:"language"`
+	LanguageVersion string               `json:"language_version"`
+	SourceCode      string               `json:"source_code"`
 }
 
 type CreateCodeRunRequest struct {
+	Replay          *editorreplay.Action      `json:"replay,omitempty"`
 	Language        string                    `json:"language"`
 	LanguageVersion string                    `json:"language_version"`
 	SourceCode      string                    `json:"source_code"`

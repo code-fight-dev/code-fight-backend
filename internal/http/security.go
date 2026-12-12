@@ -161,36 +161,35 @@ func newReplayCaptureLimiter(max int, window time.Duration) fiber.Handler {
 		now := time.Now()
 
 		mu.Lock()
-		defer mu.Unlock()
-
 		current := buckets[key]
 		if current.resetAt.IsZero() || now.After(current.resetAt) {
-			buckets[key] = bucket{
-				count:   1,
-				resetAt: now.Add(window),
-			}
-			return c.Next()
+			current = bucket{resetAt: now.Add(window)}
 		}
-
 		if current.count >= max {
+			mu.Unlock()
 			return fiber.NewError(fiber.StatusTooManyRequests, "too many replay ingest requests")
 		}
-
 		current.count++
 		buckets[key] = current
+		mu.Unlock()
 
 		return c.Next()
 	}
 }
 
 func replayCaptureLimiterScope(path string) (string, bool) {
+	replayParts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(replayParts) == 7 && replayParts[0] == "api" && replayParts[1] == "tournaments" && replayParts[3] == "problems" && replayParts[5] == "replay" {
+		return "replay-contest:" + replayParts[2] + ":" + replayParts[4], true
+	}
+
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	if len(parts) != 5 || parts[0] != "api" || parts[1] != "matches" || parts[3] != "replay" {
 		return "", false
 	}
 
 	switch parts[4] {
-	case "events", "snapshots":
+	case "events", "snapshots", "session":
 		return "replay:" + parts[2], true
 	default:
 		return "", false

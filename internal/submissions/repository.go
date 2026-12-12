@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
+	"code-fight-backend/internal/editorreplay"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -111,7 +113,7 @@ where $27::uuid is null or exists (
         and a.admitted_at >= t.starts_at and a.admitted_at < t.ends_at
 )`
 
-	return r.createWithJudgeCapacity(ctx, s.UserID, s.Status, s, dispatch, false, q,
+	return r.createWithJudgeCapacity(ctx, s.UserID, s.Status, s, s.Replay, dispatch, false, q,
 		s.ID, s.MatchID, s.TaskID, s.UserID, s.Language, s.LanguageVersion, s.SourceCode,
 		s.Status, s.Verdict, s.JudgeSubmissionID, s.JudgeStatus, s.ErrorMessage,
 		s.PassedTests, s.TotalTests, s.CompileTimeMs, s.RunTimeMs, s.PeakMemoryKb,
@@ -140,7 +142,7 @@ insert into code_runs (
     $22, $23, $24, $25
 )`
 
-	return r.createWithJudgeCapacity(ctx, run.UserID, run.Status, nil, dispatch, true, q,
+	return r.createWithJudgeCapacity(ctx, run.UserID, run.Status, nil, run.Replay, dispatch, true, q,
 		run.ID, run.TaskID, run.UserID, run.Language, run.LanguageVersion, run.SourceCode,
 		run.Status, run.Verdict, run.JudgeSubmissionID, run.JudgeStatus, run.ErrorMessage,
 		run.PassedTests, run.TotalTests, run.CompileTimeMs, run.RunTimeMs, run.PeakMemoryKb,
@@ -149,9 +151,9 @@ insert into code_runs (
 	)
 }
 
-func (r *PGRepository) createWithJudgeCapacity(ctx context.Context, userID, status string, submission *Submission, dispatch []byte, codeRun bool, query string, args ...any) error {
+func (r *PGRepository) createWithJudgeCapacity(ctx context.Context, userID, status string, submission *Submission, replay *editorreplay.Action, dispatch []byte, codeRun bool, query string, args ...any) error {
 	inContest := submission != nil && submission.TournamentID != nil
-	if status != StatusQueued && !inContest {
+	if status != StatusQueued && !inContest && replay == nil {
 		_, err := r.db.Exec(ctx, query, args...)
 		return err
 	}
@@ -203,6 +205,38 @@ select count(*) from (
 	}
 	if inContest && result.RowsAffected() == 0 {
 		return ErrContestSubmissionWindow
+	}
+	if replay != nil {
+		scope := editorreplay.Scope{UserID: uuid.MustParse(userID)}
+		if codeRun {
+			scope.TaskID = uuid.MustParse(args[1].(string))
+			scope.TournamentID = replay.TournamentID
+		} else {
+			scope.TaskID = uuid.MustParse(submission.TaskID)
+			if submission.MatchID != nil {
+				scope.MatchID = uuid.MustParse(*submission.MatchID)
+			}
+			if submission.TournamentID != nil {
+				scope.TournamentID = uuid.MustParse(*submission.TournamentID)
+			}
+		}
+		kind := "submit"
+		if codeRun {
+			kind = "run"
+		}
+		// A failed replay statement must not abort an admitted execution or its Judge dispatch.
+		replayTx, err := tx.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		if err := editorreplay.BindExecution(ctx, replayTx, scope, replay, kind, uuid.MustParse(args[0].(string))); err != nil {
+			if rollbackErr := replayTx.Rollback(context.WithoutCancel(ctx)); rollbackErr != nil {
+				return fmt.Errorf("rollback replay binding: %w", rollbackErr)
+			}
+			slog.WarnContext(ctx, "replay binding skipped", "execution_id", args[0], "error", err)
+		} else if err := replayTx.Commit(ctx); err != nil {
+			return err
+		}
 	}
 	if dispatch != nil {
 		if _, err := tx.Exec(ctx, `insert into judge_dispatch (id, submission_id, code_run_id, payload)
