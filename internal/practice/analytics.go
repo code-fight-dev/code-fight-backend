@@ -37,7 +37,8 @@ type DailyCounts struct {
 }
 
 type Summary struct {
-	Totals struct {
+	OwnerID uuid.UUID `json:"ownerId"`
+	Totals  struct {
 		Submissions    int `json:"submissions"`
 		AttemptedTasks int `json:"attemptedTasks"`
 		SolvedTasks    int `json:"solvedTasks"`
@@ -99,6 +100,7 @@ func RegisterRoutes(router fiber.Router, db *pgxpool.Pool) {
 		if err := db.QueryRow(c.UserContext(), summarySQL, userID, zone, from.Format(dateLayout), to.Format(dateLayout), today.Format(dateLayout)).Scan(&summary); err != nil {
 			return err
 		}
+		summary.OwnerID = userID
 		return c.JSON(summary)
 	})
 	router.Get("/submissions", func(c *fiber.Ctx) error {
@@ -130,9 +132,10 @@ func RegisterRoutes(router fiber.Router, db *pgxpool.Pool) {
 			return err
 		}
 		page := struct {
+			OwnerID    uuid.UUID    `json:"ownerId"`
 			Items      []Submission `json:"items"`
 			NextCursor string       `json:"nextCursor,omitempty"`
-		}{Items: items}
+		}{OwnerID: userID, Items: items}
 		if len(items) > limit {
 			last := items[limit-1]
 			data, err := json.Marshal(historyCursor{Time: last.SubmittedAt.UTC(), ID: last.SubmissionID})

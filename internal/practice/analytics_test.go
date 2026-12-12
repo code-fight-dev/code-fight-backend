@@ -94,6 +94,10 @@ func TestPracticeAPI(t *testing.T) {
 	get("/summary?timeZone=invalid", true, 400, nil)
 	get("/submissions?cursor=invalid", true, 400, nil)
 	var summary Summary
+	get("/summary?ownerId="+other.String(), true, 200, &summary)
+	if summary.OwnerID != user || summary.Totals.Submissions != 3 {
+		t.Fatal("summary must identify the signed-in user and count only their attempts")
+	}
 	get("/summary?from=2025-02-02&to=2025-02-04&timeZone=Europe%2FParis", true, 200, &summary)
 	if summary.Totals.Submissions != 3 || summary.Totals.AttemptedTasks != 1 || summary.Totals.SolvedTasks != 1 ||
 		summary.Streaks.LongestDays != 2 || summary.Streaks.CurrentDays != 0 || len(summary.Activity.Days) != 3 ||
@@ -120,21 +124,27 @@ func TestPracticeAPI(t *testing.T) {
 		t.Fatalf("repeat accepted counted as a first solve: %+v", summary.Activity.Days)
 	}
 	type page struct {
+		OwnerID    uuid.UUID `json:"ownerId"`
 		Items      []Submission
 		NextCursor string
 	}
 	var a, b, filtered page
-	get("/submissions?limit=1", true, 200, &a)
-	if len(a.Items) != 1 || a.NextCursor == "" {
+	get("/submissions?limit=1&ownerId="+other.String(), true, 200, &a)
+	if a.OwnerID != user || len(a.Items) != 1 || a.NextCursor == "" {
 		t.Fatalf("first page: %+v", a)
 	}
 	get("/submissions?limit=1&cursor="+a.NextCursor, true, 200, &b)
-	if len(b.Items) != 1 || a.Items[0].SubmissionID == b.Items[0].SubmissionID ||
+	if b.OwnerID != user || len(b.Items) != 1 || a.Items[0].SubmissionID == b.Items[0].SubmissionID ||
 		(a.Items[0].SubmissionID != first && a.Items[0].SubmissionID != second) ||
 		(b.Items[0].SubmissionID != first && b.Items[0].SubmissionID != second) {
 		t.Fatalf("pages: %+v %+v", a, b)
 	}
 	get("/submissions?language=JAVA&verdict=accepted", true, 200, &filtered)
+	var empty page
+	get("/submissions?language=unused", true, 200, &empty)
+	if empty.OwnerID != user || len(empty.Items) != 0 {
+		t.Fatalf("empty page: %+v", empty)
+	}
 	if len(filtered.Items) != 2 || filtered.NextCursor != "" {
 		t.Fatalf("filtered result: %+v", filtered)
 	}

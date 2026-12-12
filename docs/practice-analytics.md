@@ -4,6 +4,11 @@ Both endpoints use the signed-in user's session. Practice includes submissions
 without a match. Code runs, duel submissions and tournament submissions are
 excluded.
 
+The summary and every submissions page include `ownerId`, the UUID of the
+authenticated user whose data was queried. Clients must discard both resources
+if this value differs from the displayed profile, including during pagination.
+The server never selects a user from a query parameter.
+
 `GET /api/practice/summary` accepts `from` and `to` as inclusive `YYYY-MM-DD`
 dates and `timeZone` as an IANA time zone. Defaults are UTC and the last 365
 calendar days including today. The range may contain up to 366 days and must
