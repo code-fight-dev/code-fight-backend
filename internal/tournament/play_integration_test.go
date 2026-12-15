@@ -8,9 +8,11 @@ import (
 
 	"code-fight-backend/internal/access"
 	"code-fight-backend/internal/auth"
+	"code-fight-backend/internal/leaderboard"
 	"code-fight-backend/internal/matches"
 	"code-fight-backend/internal/notifications"
 	"code-fight-backend/internal/testsupport"
+	"code-fight-backend/internal/users"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -173,6 +175,41 @@ func TestTournamentRoundRobinLifecycle(t *testing.T) {
 	if err := db.QueryRow(ctx, `select rating from contest_ratings where user_id=$1`, match.Player1ID).Scan(&rating); err != nil || rating != 1016 {
 		t.Fatalf("replayed event changed rating to %d: %v", rating, err)
 	}
+	profile, err := users.NewRepository(db).GetProfileByUsername(ctx, board.Standings[0].Username)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contest := profile.Contest
+	if contest == nil || contest.Rating != 1016 || contest.Played != 1 || contest.Wins != 1 ||
+		contest.BestPlace == nil || *contest.BestPlace != 1 || len(contest.History) != 1 ||
+		contest.History[0].Rating != 1016 || contest.History[0].Delta != 16 || contest.History[0].MatchesPlayed != 1 {
+		t.Fatalf("unexpected contest profile: %+v", contest)
+	}
+	ladder := leaderboard.NewRepository(db)
+	stats, err := ladder.GetStats(ctx, leaderboard.ContestMode)
+	if err != nil || stats.RatedContests == nil || *stats.RatedContests < 1 || stats.RankedPlayers < 2 {
+		t.Fatalf("unexpected contest stats: %+v %v", stats, err)
+	}
+	winner, err := ladder.GetViewerRank(ctx, leaderboard.ContestMode, match.Player1ID)
+	if err != nil || winner == nil || winner.Rating != 1016 || winner.Wins != 1 || winner.RatedGames != 1 {
+		t.Fatalf("unexpected contest leader: %+v %v", winner, err)
+	}
+	loser, err := ladder.GetViewerRank(ctx, leaderboard.ContestMode, match.Player2ID)
+	if err != nil || loser == nil || loser.Rating != 984 || loser.Rank <= winner.Rank || loser.Wins != 0 {
+		t.Fatalf("unexpected runner-up: %+v %v", loser, err)
+	}
+	if entry, err := ladder.GetViewerRank(ctx, leaderboard.ContestMode, organizer); err != nil || entry != nil {
+		t.Fatalf("unrated organizer in contest standings: %+v %v", entry, err)
+	}
+	page, total, err := ladder.List(ctx, leaderboard.ContestMode, 1, winner.Rank-1)
+	if err != nil || len(page) != 1 || total < 2 || page[0].UserID != winner.UserID {
+		t.Fatalf("unexpected contest page: %+v %d %v", page, total, err)
+	}
+	empty, count, err := ladder.List(ctx, leaderboard.ContestMode, 1, total)
+	if err != nil || len(empty) != 0 || count != total {
+		t.Fatalf("unexpected empty contest page: %+v %d %v", empty, count, err)
+	}
+
 	var duelRatings int
 	if err := db.QueryRow(ctx, `select count(*) from rating_history where match_id=$1`, match.ID).Scan(&duelRatings); err != nil || duelRatings != 0 {
 		t.Fatalf("contest updated duel rating history: %d, %v", duelRatings, err)

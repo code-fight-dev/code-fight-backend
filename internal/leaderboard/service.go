@@ -74,6 +74,9 @@ func (s *Service) GetPage(ctx context.Context, mode string, limit int, offset in
 		return Page{}, err
 	}
 	page.Stats = stats
+	if mode == ContestMode {
+		page.Stats.RankedPlayers = page.Total
+	}
 
 	if viewerID != nil && *viewerID != uuid.Nil {
 		viewerRank, err := s.repo.GetViewerRank(ctx, mode, *viewerID)
@@ -110,6 +113,10 @@ func (s *Service) getCachedPage(ctx context.Context, mode string, limit int, off
 		return Page{}, err
 	}
 
+	// The public API returns an array even on the first request for an empty ladder.
+	if items == nil {
+		items = []Entry{}
+	}
 	page := Page{
 		Mode:   mode,
 		Limit:  limit,
@@ -147,16 +154,20 @@ func (s *Service) getCachedStats(ctx context.Context, mode string) (Stats, error
 	if err != nil {
 		return Stats{}, err
 	}
+	ttl := statsCacheTTL
+	if mode == ContestMode {
+		ttl = pageCacheTTL
+	}
 	s.statsCache[mode] = cachedStats{
 		stats:     stats,
-		expiresAt: now.Add(statsCacheTTL),
+		expiresAt: now.Add(ttl),
 	}
 
 	return stats, nil
 }
 
 func clonePage(page Page) Page {
-	page.Items = append([]Entry(nil), page.Items...)
+	page.Items = append([]Entry{}, page.Items...)
 	if page.ViewerRank != nil {
 		viewerRank := *page.ViewerRank
 		page.ViewerRank = &viewerRank

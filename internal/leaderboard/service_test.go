@@ -40,6 +40,25 @@ func TestServiceGetPageNormalizesInputsAndCaches(t *testing.T) {
 	}
 }
 
+func TestContestLadderKeepsEmptyPagesAndDuelCacheSeparate(t *testing.T) {
+	repo := &fakeLeaderboardRepo{items: []Entry{{Username: "duelist"}}, total: 1}
+	service := NewService(repo)
+	ctx := context.Background()
+	if _, err := service.GetPage(ctx, DefaultMode, 10, 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	repo.items, repo.total = []Entry{}, 0
+	for i := 0; i < 2; i++ {
+		page, err := service.GetPage(ctx, ContestMode, 10, 0, nil)
+		if err != nil || page.Items == nil || len(page.Items) != 0 || page.Total != 0 {
+			t.Fatalf("contest page %d = %+v, err = %v", i, page, err)
+		}
+	}
+	if repo.listCalls != 2 || repo.statsCalls != 2 {
+		t.Fatalf("unexpected cache hits: %+v", repo)
+	}
+}
+
 func TestServiceGetPageClampsLimitAndLoadsViewerRank(t *testing.T) {
 	viewerID := uuid.New()
 	repo := &fakeLeaderboardRepo{

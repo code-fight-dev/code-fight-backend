@@ -28,10 +28,19 @@ type Profile struct {
 	AvatarSource      AvatarSource      `json:"avatarSource"`
 	AuthProvider      string            `json:"authProvider"`
 	CreatedAt         time.Time         `json:"createdAt"`
+	Contest           *ContestProfile   `json:"contest"`
 	Stats             ProfileStats      `json:"stats"`
 	EloHistory        []EloHistoryPoint `json:"eloHistory"`
 	TopLanguages      []TopLanguage     `json:"topLanguages"`
 	RecentMatches     []RecentMatch     `json:"recentMatches"`
+}
+
+type ContestProfile struct {
+	Rating    int               `json:"rating"`
+	Played    int               `json:"played"`
+	Wins      int               `json:"wins"`
+	BestPlace *int              `json:"bestPlace"`
+	History   []EloHistoryPoint `json:"history"`
 }
 
 type ProfileStats struct {
