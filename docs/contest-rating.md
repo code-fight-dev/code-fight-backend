@@ -19,3 +19,19 @@ The tournament board adds `rank`, `contestRatingBefore`, and
 same two rating values for each event. Rating values are `null` when the
 player received no rating change record. The UI can subtract the before
 value from the after value to display the event delta.
+
+## Profiles and rankings
+
+The public profile includes a `contest` object with the current rating, played
+count, wins, bestPlace and history. It is null until the player has a rated
+result. Each rating change counts as one contest, even when the delta is zero.
+Wins include shared first places. The daily history covers the last 366 UTC
+dates and uses the same point shape as duel history. Here `matchesPlayed`
+counts rated contests, and the final rating follows the order of application.
+
+`GET /api/leaderboard?mode=contest` lists only players with rated contest
+results. Higher ratings come first, followed by more rated contests, then
+username and user ID for deterministic pagination. The existing `ratedGames`
+field counts contests. The `wins` field counts first places. The response
+includes `stats.ratedContests` for the total number of distinct rated events.
+Omitting the mode still returns the duel ladder.

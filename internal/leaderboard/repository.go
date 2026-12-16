@@ -27,7 +27,7 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 }
 
 func (r *Repository) List(ctx context.Context, mode string, limit int, offset int) ([]Entry, int, error) {
-	rows, err := r.db.Query(ctx, leaderboardQuery(`
+	rows, err := r.db.Query(ctx, leaderboardQuery(mode, `
 		select *
 		from ranked
 		order by rank asc
@@ -55,13 +55,11 @@ func (r *Repository) List(ctx context.Context, mode string, limit int, offset in
 	}
 
 	if len(items) == 0 {
-		if err := r.db.QueryRow(ctx, `
-			select count(*)
-			from users u
-			left join user_ratings ur
-				on ur.user_id = u.id
-				and ur.mode = $1
-		`, mode).Scan(&total); err != nil {
+		countQuery := "select count(*) from users"
+		if mode == ContestMode {
+			countQuery = "select count(distinct user_id) from contest_rating_changes"
+		}
+		if err := r.db.QueryRow(ctx, countQuery).Scan(&total); err != nil {
 			return nil, 0, fmt.Errorf("count leaderboard: %w", err)
 		}
 	}
@@ -70,7 +68,7 @@ func (r *Repository) List(ctx context.Context, mode string, limit int, offset in
 }
 
 func (r *Repository) GetViewerRank(ctx context.Context, mode string, userID uuid.UUID) (*Entry, error) {
-	row := r.db.QueryRow(ctx, leaderboardQuery(`
+	row := r.db.QueryRow(ctx, leaderboardQuery(mode, `
 		select *
 		from ranked
 		where user_id = $2
@@ -89,6 +87,17 @@ func (r *Repository) GetViewerRank(ctx context.Context, mode string, userID uuid
 
 func (r *Repository) GetStats(ctx context.Context, mode string) (Stats, error) {
 	var stats Stats
+	if mode == ContestMode {
+		var events int
+		err := r.db.QueryRow(ctx, `select count(distinct tournament_id), count(distinct user_id)
+			from contest_rating_changes`).Scan(&events, &stats.RankedPlayers)
+		if err != nil {
+			return Stats{}, fmt.Errorf("get contest leaderboard stats: %w", err)
+		}
+		stats.RatedContests = &events
+		stats.CachedAt = time.Now().UTC()
+		return stats, nil
+	}
 	if err := r.db.QueryRow(ctx, leaderboardStatsQuery, mode).Scan(
 		&stats.QueuedPlayers,
 		&stats.ActiveMatchPlayers,
@@ -146,7 +155,18 @@ const leaderboardStatsQuery = `
 	left join daily_matches on daily_matches.day = days.day
 `
 
-func leaderboardQuery(selectClause string) string {
+func leaderboardQuery(mode, selectClause string) string {
+	ratings := `left join user_ratings ur on ur.user_id = u.id and ur.mode = $1`
+	if mode == ContestMode {
+		ratings = `join (
+			select r.user_id, r.rating, count(*) as rated_games,
+				count(*) filter (where c.placement = 1) as wins,
+				count(*) filter (where c.placement > 1) as losses, 0 as draws
+			from contest_ratings r join contest_rating_changes c using (user_id)
+			where $1::text = 'contest'
+			group by r.user_id, r.rating
+		) ur on ur.user_id = u.id`
+	}
 	return `
 		with ranked as (
 			select
@@ -174,9 +194,7 @@ func leaderboardQuery(selectClause string) string {
 				coalesce(ur.losses, 0)::int as losses,
 				coalesce(ur.draws, 0)::int as draws
 			from users u
-			left join user_ratings ur
-				on ur.user_id = u.id
-				and ur.mode = $1
+			` + ratings + `
 		)
 	` + selectClause
 }

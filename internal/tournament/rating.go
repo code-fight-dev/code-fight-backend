@@ -79,8 +79,8 @@ func applyContestRating(ctx context.Context, tx pgx.Tx, tournamentID uuid.UUID) 
 			on conflict (user_id) do update set rating=excluded.rating`, player.UserID, after); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `insert into contest_rating_changes (tournament_id,user_id,rating_before,rating_after)
-			values ($1,$2,$3,$4)`, tournamentID, player.UserID, player.Rating, after); err != nil {
+		if _, err := tx.Exec(ctx, `insert into contest_rating_changes (tournament_id,user_id,rating_before,rating_after,placement)
+			values ($1,$2,$3,$4,$5)`, tournamentID, player.UserID, player.Rating, after, player.Rank); err != nil {
 			return err
 		}
 	}

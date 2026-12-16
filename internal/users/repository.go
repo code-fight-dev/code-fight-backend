@@ -236,7 +236,13 @@ func (r *Repository) buildProfile(ctx context.Context, record profileRecord) (Pr
 		return Profile{}, err
 	}
 
+	contest, err := r.getContestProfile(ctx, record.ID)
+	if err != nil {
+		return Profile{}, err
+	}
+
 	return Profile{
+		Contest:           contest,
 		ID:                record.ID,
 		Username:          record.Username,
 		DisplayName:       record.DisplayName,
@@ -475,6 +481,37 @@ func (r *Repository) getMaxWinStreak(ctx context.Context, userID uuid.UUID) (int
 	}
 
 	return maximum, nil
+}
+
+// Capture the rating, lifetime totals and latest year of daily points in one snapshot.
+func (r *Repository) getContestProfile(ctx context.Context, userID uuid.UUID) (*ContestProfile, error) {
+	const query = `
+		with results as (
+			select c.*, e.applied_at, (e.applied_at at time zone 'UTC')::date as day
+			from contest_rating_changes c
+			join contest_rating_events e using (tournament_id)
+			where c.user_id = $1
+		), daily as (
+			select day, sum(rating_after - rating_before) as delta,
+				(array_agg(rating_after order by applied_at desc, tournament_id desc))[1] as rating,
+				count(*) as played
+			from results where day >= (now() at time zone 'UTC')::date - 365
+			group by day
+		)
+		select r.rating, count(*), count(*) filter (where placement = 1), min(placement),
+			coalesce((select jsonb_agg(jsonb_build_object('date', day, 'delta', delta,
+				'rating', rating, 'matchesPlayed', played) order by day) from daily), '[]'::jsonb)
+		from contest_ratings r join results using (user_id)
+		group by r.rating`
+	var result ContestProfile
+	err := r.db.QueryRow(ctx, query, userID).Scan(&result.Rating, &result.Played, &result.Wins, &result.BestPlace, &result.History)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get contest profile: %w", err)
+	}
+	return &result, nil
 }
 
 func (r *Repository) getEloHistory(ctx context.Context, userID uuid.UUID) ([]EloHistoryPoint, error) {

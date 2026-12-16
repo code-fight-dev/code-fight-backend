@@ -8,6 +8,7 @@ import (
 
 const (
 	DefaultMode   = "global"
+	ContestMode   = "contest"
 	DefaultLimit  = 50
 	MaxLimit      = 100
 	DefaultOffset = 0
@@ -40,6 +41,7 @@ type Page struct {
 }
 
 type Stats struct {
+	RatedContests             *int      `json:"ratedContests,omitempty"`
 	QueuedPlayers             int       `json:"queuedPlayers"`
 	ActiveMatchPlayers        int       `json:"activeMatchPlayers"`
 	RankedPlayers             int       `json:"rankedPlayers"`
