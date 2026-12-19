@@ -26,6 +26,7 @@ type Service struct {
 }
 
 type LeaderboardRepository interface {
+	GetContestPage(ctx context.Context, limit, offset int, viewerID *uuid.UUID) (Page, error)
 	List(ctx context.Context, mode string, limit int, offset int) ([]Entry, int, error)
 	GetViewerRank(ctx context.Context, mode string, userID uuid.UUID) (*Entry, error)
 	GetStats(ctx context.Context, mode string) (Stats, error)
@@ -62,6 +63,10 @@ func (s *Service) GetPage(ctx context.Context, mode string, limit int, offset in
 	}
 	if offset < 0 {
 		offset = DefaultOffset
+	}
+
+	if mode == ContestMode {
+		return s.repo.GetContestPage(ctx, limit, offset, viewerID)
 	}
 
 	page, err := s.getCachedPage(ctx, mode, limit, offset)
@@ -110,6 +115,10 @@ func (s *Service) getCachedPage(ctx context.Context, mode string, limit int, off
 		return Page{}, err
 	}
 
+	// The public API returns an array even on the first request for an empty ladder.
+	if items == nil {
+		items = []Entry{}
+	}
 	page := Page{
 		Mode:   mode,
 		Limit:  limit,
@@ -156,7 +165,7 @@ func (s *Service) getCachedStats(ctx context.Context, mode string) (Stats, error
 }
 
 func clonePage(page Page) Page {
-	page.Items = append([]Entry(nil), page.Items...)
+	page.Items = append([]Entry{}, page.Items...)
 	if page.ViewerRank != nil {
 		viewerRank := *page.ViewerRank
 		page.ViewerRank = &viewerRank

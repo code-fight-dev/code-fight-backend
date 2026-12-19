@@ -40,6 +40,34 @@ func TestServiceGetPageNormalizesInputsAndCaches(t *testing.T) {
 	}
 }
 
+func TestContestLadderKeepsEmptyPagesAndDuelCacheSeparate(t *testing.T) {
+	repo := &fakeLeaderboardRepo{items: []Entry{{Username: "duelist"}}, total: 1}
+	service := NewService(repo)
+	ctx := context.Background()
+	if _, err := service.GetPage(ctx, DefaultMode, 10, 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	repo.items, repo.total = []Entry{}, 0
+	viewer := uuid.New()
+	page, err := service.GetPage(ctx, ContestMode, 10, 0, &viewer)
+	if err != nil || page.Items == nil || len(page.Items) != 0 || page.Total != 0 || page.ViewerRank != nil {
+		t.Fatalf("empty contest page = %+v, err = %v", page, err)
+	}
+
+	repo.items = []Entry{{UserID: viewer, Rank: 1}}
+	repo.total, repo.stats.RankedPlayers, repo.viewerRank = 1, 1, &repo.items[0]
+	page, err = service.GetPage(ctx, ContestMode, 10, 0, &viewer)
+	if err != nil || len(page.Items) != 1 || page.Total != 1 || page.Stats.RankedPlayers != 1 ||
+		page.ViewerRank == nil || page.ViewerRank.UserID != viewer {
+		t.Fatalf("updated contest page = %+v, err = %v", page, err)
+	}
+	duels, err := service.GetPage(ctx, DefaultMode, 10, 0, nil)
+	if err != nil || len(duels.Items) != 1 || duels.Items[0].Username != "duelist" ||
+		repo.listCalls != 1 || repo.statsCalls != 1 {
+		t.Fatalf("unexpected duel cache miss: %+v, err = %v", duels, err)
+	}
+}
+
 func TestServiceGetPageClampsLimitAndLoadsViewerRank(t *testing.T) {
 	viewerID := uuid.New()
 	repo := &fakeLeaderboardRepo{
@@ -72,6 +100,14 @@ type fakeLeaderboardRepo struct {
 	listCalls       int
 	statsCalls      int
 	viewerRankCalls int
+}
+
+func (r *fakeLeaderboardRepo) GetContestPage(_ context.Context, limit, offset int, viewerID *uuid.UUID) (Page, error) {
+	page := Page{Mode: ContestMode, Limit: limit, Offset: offset, Items: r.items, Total: r.total, Stats: r.stats}
+	if viewerID != nil && r.viewerRank != nil && r.viewerRank.UserID == *viewerID {
+		page.ViewerRank = r.viewerRank
+	}
+	return page, nil
 }
 
 func (r *fakeLeaderboardRepo) List(_ context.Context, _ string, _ int, _ int) ([]Entry, int, error) {
