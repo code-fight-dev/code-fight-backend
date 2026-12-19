@@ -26,6 +26,7 @@ type Service struct {
 }
 
 type LeaderboardRepository interface {
+	GetContestPage(ctx context.Context, limit, offset int, viewerID *uuid.UUID) (Page, error)
 	List(ctx context.Context, mode string, limit int, offset int) ([]Entry, int, error)
 	GetViewerRank(ctx context.Context, mode string, userID uuid.UUID) (*Entry, error)
 	GetStats(ctx context.Context, mode string) (Stats, error)
@@ -64,6 +65,10 @@ func (s *Service) GetPage(ctx context.Context, mode string, limit int, offset in
 		offset = DefaultOffset
 	}
 
+	if mode == ContestMode {
+		return s.repo.GetContestPage(ctx, limit, offset, viewerID)
+	}
+
 	page, err := s.getCachedPage(ctx, mode, limit, offset)
 	if err != nil {
 		return Page{}, err
@@ -74,9 +79,6 @@ func (s *Service) GetPage(ctx context.Context, mode string, limit int, offset in
 		return Page{}, err
 	}
 	page.Stats = stats
-	if mode == ContestMode {
-		page.Stats.RankedPlayers = page.Total
-	}
 
 	if viewerID != nil && *viewerID != uuid.Nil {
 		viewerRank, err := s.repo.GetViewerRank(ctx, mode, *viewerID)
@@ -154,13 +156,9 @@ func (s *Service) getCachedStats(ctx context.Context, mode string) (Stats, error
 	if err != nil {
 		return Stats{}, err
 	}
-	ttl := statsCacheTTL
-	if mode == ContestMode {
-		ttl = pageCacheTTL
-	}
 	s.statsCache[mode] = cachedStats{
 		stats:     stats,
-		expiresAt: now.Add(ttl),
+		expiresAt: now.Add(statsCacheTTL),
 	}
 
 	return stats, nil

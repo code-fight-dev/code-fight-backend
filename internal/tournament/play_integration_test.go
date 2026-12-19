@@ -144,6 +144,12 @@ func TestTournamentRoundRobinLifecycle(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	ladder := leaderboard.NewRepository(db)
+	standings := leaderboard.NewService(ladder)
+	before, err := standings.GetPage(ctx, leaderboard.ContestMode, 10, 0, &match.Player1ID)
+	if err != nil || before.ViewerRank != nil || before.Stats.RatedContests == nil {
+		t.Fatalf("contest ladder before finalization: %+v, %v", before, err)
+	}
 	if err := service.Transition(ctx, organizer, draft.ID, finalize, "round-robin-test"); err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +191,12 @@ func TestTournamentRoundRobinLifecycle(t *testing.T) {
 		contest.History[0].Rating != 1016 || contest.History[0].Delta != 16 || contest.History[0].MatchesPlayed != 1 {
 		t.Fatalf("unexpected contest profile: %+v", contest)
 	}
-	ladder := leaderboard.NewRepository(db)
+	after, err := standings.GetPage(ctx, leaderboard.ContestMode, 10, 0, &match.Player1ID)
+	if err != nil || after.Total != before.Total+2 || after.Stats.RankedPlayers != after.Total ||
+		after.Stats.RatedContests == nil || *after.Stats.RatedContests != *before.Stats.RatedContests+1 ||
+		after.ViewerRank == nil || after.ViewerRank.UserID != match.Player1ID || after.ViewerRank.Rating != 1016 {
+		t.Fatalf("contest ladder after finalization: %+v, %v", after, err)
+	}
 	stats, err := ladder.GetStats(ctx, leaderboard.ContestMode)
 	if err != nil || stats.RatedContests == nil || *stats.RatedContests < 1 || stats.RankedPlayers < 2 {
 		t.Fatalf("unexpected contest stats: %+v %v", stats, err)

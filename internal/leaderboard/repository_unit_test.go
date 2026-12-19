@@ -46,7 +46,7 @@ func TestRepositoryListViewerRankAndStatsWithFakeDB(t *testing.T) {
 			2.0,
 		}},
 	}
-	repo := &Repository{db: db}
+	repo := &leaderboardQueries{db: db}
 
 	items, total, err := repo.List(context.Background(), "global", 50, 0)
 	if err != nil {
@@ -81,7 +81,7 @@ func TestRepositoryListCountsWhenPageEmpty(t *testing.T) {
 		rows:     []pgx.Rows{&fakeLeaderboardRows{}},
 		countRow: fakeLeaderboardRow{values: []any{42}},
 	}
-	repo := &Repository{db: db}
+	repo := &leaderboardQueries{db: db}
 
 	items, total, err := repo.List(context.Background(), "global", 50, 0)
 	if err != nil {
@@ -93,7 +93,7 @@ func TestRepositoryListCountsWhenPageEmpty(t *testing.T) {
 }
 
 func TestRepositoryGetViewerRankReturnsNilForMissingUser(t *testing.T) {
-	repo := &Repository{db: &fakeLeaderboardDB{row: fakeLeaderboardRow{err: pgx.ErrNoRows}}}
+	repo := &leaderboardQueries{db: &fakeLeaderboardDB{row: fakeLeaderboardRow{err: pgx.ErrNoRows}}}
 
 	entry, err := repo.GetViewerRank(context.Background(), "global", uuid.New())
 	if err != nil {

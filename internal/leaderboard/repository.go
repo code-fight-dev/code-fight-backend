@@ -13,6 +13,11 @@ import (
 )
 
 type Repository struct {
+	leaderboardQueries
+	pool *pgxpool.Pool
+}
+
+type leaderboardQueries struct {
 	db leaderboardDB
 }
 
@@ -23,10 +28,37 @@ type leaderboardDB interface {
 }
 
 func NewRepository(db *pgxpool.Pool) *Repository {
-	return &Repository{db: db}
+	return &Repository{leaderboardQueries: leaderboardQueries{db: db}, pool: db}
 }
 
-func (r *Repository) List(ctx context.Context, mode string, limit int, offset int) ([]Entry, int, error) {
+// A tournament can finish between reads. Keep the page, counts and viewer
+// rank on one snapshot even when another process commits the rating changes.
+func (r *Repository) GetContestPage(ctx context.Context, limit, offset int, viewerID *uuid.UUID) (Page, error) {
+	page := Page{Mode: ContestMode, Limit: limit, Offset: offset}
+	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	err := pgx.BeginTxFunc(ctx, r.pool, opts, func(tx pgx.Tx) error {
+		q := leaderboardQueries{db: tx}
+		var err error
+		page.Items, page.Total, err = q.List(ctx, ContestMode, limit, offset)
+		if err != nil {
+			return err
+		}
+		page.Stats, err = q.GetStats(ctx, ContestMode)
+		if err != nil {
+			return err
+		}
+		if viewerID != nil && *viewerID != uuid.Nil {
+			page.ViewerRank, err = q.GetViewerRank(ctx, ContestMode, *viewerID)
+		}
+		return err
+	})
+	if err != nil {
+		return Page{}, fmt.Errorf("get contest leaderboard: %w", err)
+	}
+	return page, nil
+}
+
+func (r *leaderboardQueries) List(ctx context.Context, mode string, limit int, offset int) ([]Entry, int, error) {
 	rows, err := r.db.Query(ctx, leaderboardQuery(mode, `
 		select *
 		from ranked
@@ -67,7 +99,7 @@ func (r *Repository) List(ctx context.Context, mode string, limit int, offset in
 	return items, total, nil
 }
 
-func (r *Repository) GetViewerRank(ctx context.Context, mode string, userID uuid.UUID) (*Entry, error) {
+func (r *leaderboardQueries) GetViewerRank(ctx context.Context, mode string, userID uuid.UUID) (*Entry, error) {
 	row := r.db.QueryRow(ctx, leaderboardQuery(mode, `
 		select *
 		from ranked
@@ -85,7 +117,7 @@ func (r *Repository) GetViewerRank(ctx context.Context, mode string, userID uuid
 	return &entry, nil
 }
 
-func (r *Repository) GetStats(ctx context.Context, mode string) (Stats, error) {
+func (r *leaderboardQueries) GetStats(ctx context.Context, mode string) (Stats, error) {
 	var stats Stats
 	if mode == ContestMode {
 		var events int

@@ -162,6 +162,11 @@ type fakeLeaderboardHandlerRepo struct {
 	viewerRankCalls int
 }
 
+func (r *fakeLeaderboardHandlerRepo) GetContestPage(ctx context.Context, limit, offset int, viewerID *uuid.UUID) (Page, error) {
+	repo := fakeLeaderboardRepo{items: r.items, total: r.total, stats: r.stats, viewerRank: r.viewerRank}
+	return repo.GetContestPage(ctx, limit, offset, viewerID)
+}
+
 func (r *fakeLeaderboardHandlerRepo) List(_ context.Context, mode string, limit int, offset int) ([]Entry, int, error) {
 	r.mode = mode
 	r.limit = limit

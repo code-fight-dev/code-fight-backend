@@ -34,4 +34,6 @@ results. Higher ratings come first, followed by more rated contests, then
 username and user ID for deterministic pagination. The existing `ratedGames`
 field counts contests. The `wins` field counts first places. The response
 includes `stats.ratedContests` for the total number of distinct rated events.
-Omitting the mode still returns the duel ladder.
+The page, statistics and viewer rank share a read-only database snapshot.
+Requests started after finalization see the newly committed ratings.
+Omitting the mode still returns the cached duel ladder.
